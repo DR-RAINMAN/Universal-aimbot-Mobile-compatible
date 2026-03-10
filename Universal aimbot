@@ -1,0 +1,200 @@
+--// Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService")
+local Workspace = game:GetService("Workspace")
+
+--// References
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
+
+--// Settings
+local aiming = false
+local target = nil
+local aimPart = "Head"  -- Default to head (more accurate)
+local targetNPCs = false  -- false = Players, true = NPCs
+
+--// GUI Setup
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AimbotGUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = game.CoreGui
+
+local frame = Instance.new("Frame", screenGui)
+frame.Size = UDim2.new(0, 300, 0, 100)
+frame.Position = UDim2.new(0, 10, 0, 10)
+frame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+frame.BackgroundTransparency = 0.4
+frame.BorderSizePixel = 2
+frame.BorderColor3 = Color3.fromRGB(100, 255, 100)
+frame.Active = true
+frame.Draggable = true
+
+-- Buttons (always visible when minimized: Toggle + Switch)
+local toggleBtn = Instance.new("TextButton", frame)
+toggleBtn.Size = UDim2.new(0, 140, 0, 40)
+toggleBtn.Position = UDim2.new(0, 10, 0, 10)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(200, 0, 0)
+toggleBtn.TextColor3 = Color3.new(1,1,1)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 18
+toggleBtn.Text = "Aimbot: OFF"
+
+local switchBtn = Instance.new("TextButton", frame)
+switchBtn.Size = UDim2.new(0, 140, 0, 40)
+switchBtn.Position = UDim2.new(0, 160, 0, 10)
+switchBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+switchBtn.TextColor3 = Color3.new(1,1,1)
+switchBtn.Font = Enum.Font.GothamBold
+switchBtn.TextSize = 16
+switchBtn.Text = "Switch Target"
+
+-- These buttons hide when minimized
+local aimPartBtn = Instance.new("TextButton", frame)
+aimPartBtn.Size = UDim2.new(0, 140, 0, 35)
+aimPartBtn.Position = UDim2.new(0, 10, 0, 55)
+aimPartBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+aimPartBtn.TextColor3 = Color3.new(1,1,1)
+aimPartBtn.Text = "Aim: Head"
+aimPartBtn.Visible = true
+
+local modeBtn = Instance.new("TextButton", frame)
+modeBtn.Size = UDim2.new(0, 140, 0, 35)
+modeBtn.Position = UDim2.new(0, 160, 0, 55)
+modeBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+modeBtn.TextColor3 = Color3.new(1,1,1)
+modeBtn.Text = "Target: Players"
+modeBtn.Visible = true
+
+-- Minimize button
+local minBtn = Instance.new("TextButton", frame)
+minBtn.Size = UDim2.new(0, 30, 0, 30)
+minBtn.Position = UDim2.new(1, -40, 0, 5)
+minBtn.BackgroundColor3 = Color3.fromRGB(255, 100, 100)
+minBtn.Text = "−"
+minBtn.TextColor3 = Color3.new(1,1,1)
+minBtn.Font = Enum.Font.GothamBold
+
+local minimized = false
+local function toggleMinimize()
+    minimized = not minimized
+    frame.Size = minimized and UDim2.new(0, 300, 0, 60) or UDim2.new(0, 300, 0, 100)
+    aimPartBtn.Visible = not minimized
+    modeBtn.Visible = not minimized
+end
+minBtn.MouseButton1Click:Connect(toggleMinimize)
+
+--// Target Finding (NOW SWITCHES INSTANTLY TO CLOSER/VISIBLE ENEMIES)
+local function getClosestEnemy()
+    local closest = nil
+    local bestDist = math.huge
+    local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+
+    local candidates = {}
+
+    if targetNPCs then
+        for _, npc in pairs(CollectionService:GetTagged("EnemyNPC")) do
+            local hrp = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Torso")
+            local hum = npc:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                table.insert(candidates, {obj = npc, part = hrp})
+            end
+        end
+    else
+        for _, plr in pairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character then
+                local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+                local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and hrp and (not plr.Team or plr.Team ~= LocalPlayer.Team) then
+                    table.insert(candidates, {obj = plr.Character, part = hrp})
+                end
+            end
+        end
+    end
+
+    for _, candidate in pairs(candidates) do
+        local part = candidate.obj:FindFirstChild(aimPart) or candidate.part
+        if part then
+            local dist = (part.Position - root.Position).Magnitude
+            local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+            local visible = onScreen and (function()
+                local rayParams = RaycastParams.new()
+                rayParams.FilterDescendantsInstances = {LocalPlayer.Character, candidate.obj}
+                rayParams.FilterType = Enum.RaycastFilterType.Blacklist
+                rayParams.IgnoreWater = true
+                local result = Workspace:Raycast(Camera.CFrame.Position, part.Position - Camera.CFrame.Position, rayParams)
+                return not result or result.Instance:IsDescendantOf(candidate.obj)
+            end)()
+
+            if visible and dist < bestDist then
+                bestDist = dist
+                closest = candidate.obj
+            elseif not visible and dist < bestDist * 0.8 then -- Prefer visible, but allow slightly closer hidden
+                bestDist = dist
+                closest = candidate.obj
+            end
+        end
+    end
+
+    return closest
+end
+
+--// Aim Function
+local function aimAt(target)
+    if not (target and target:FindFirstChild(aimPart)) then return end
+    local targetPos = target[aimPart].Position
+    Camera.CFrame = CFrame.new(Camera.CFrame.Position, targetPos)
+end
+
+--// Button Functions
+toggleBtn.MouseButton1Click:Connect(function()
+    aiming = not aiming
+    toggleBtn.Text = aiming and "Aimbot: ON" or "Aimbot: OFF"
+    toggleBtn.BackgroundColor3 = aiming and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(200, 0, 0)
+end)
+
+switchBtn.MouseButton1Click:Connect(function()
+    target = getClosestEnemy()
+end)
+
+aimPartBtn.MouseButton1Click:Connect(function()
+    aimPart = aimPart == "Head" and "HumanoidRootPart" or "Head"
+    aimPartBtn.Text = "Aim: " .. (aimPart == "Head" and "Head" or "Torso")
+end)
+
+modeBtn.MouseButton1Click:Connect(function()
+    targetNPCs = not targetNPCs
+    modeBtn.Text = "Target: " .. (targetNPCs and "NPCs" or "Players")
+end)
+
+--// Main Loop - NOW RE-EVALUATES TARGET EVERY FRAME
+RunService.RenderStepped:Connect(function()
+    if not aiming then return end
+
+    -- Always get the current best target (fixes sticky target!)
+    local newTarget = getClosestEnemy()
+
+    if newTarget and newTarget ~= target then
+        target = newTarget
+    end
+
+    if target and target:FindFirstChild(aimPart) then
+        aimAt(target)
+
+        -- Optional auto-shoot only if visible
+        local part = target:FindFirstChild(aimPart)
+        local rayParams = RaycastParams.new()
+        rayParams.FilterDescendantsInstances = {LocalPlayer.Character, target}
+        rayParams.FilterType = Enum.RaycastFilterType.Blacklist
+        local result = Workspace:Raycast(Camera.CFrame.Position, part.Position - Camera.CFrame.Position, rayParams)
+
+        if not result or result.Instance:IsDescendantOf(target) then
+            Mouse.Button1Down:Fire()
+        end
+    end
+end)
+
+print("Compact Aimbot Loaded - Now switches instantly to closer threats!")
