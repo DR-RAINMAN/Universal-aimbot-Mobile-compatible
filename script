@@ -1,0 +1,171 @@
+ocal Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = game.Workspace.CurrentCamera
+local UserInputService = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService") -- For NPC identification
+
+local aiming = false
+local target = nil
+local previousTarget = nil
+local aimPart = "HumanoidRootPart"
+local targetNPCs = false -- Default: Target Players
+
+local function getClosestEnemy(excludeTarget)
+    local closestEnemy = nil
+    local shortestDistance = math.huge
+    local targets = {}
+
+
+        for _, npc in pairs(CollectionService:GetTagged("EnemyNPC")) do -- Assuming NPCs are tagged
+            local humanoid = npc:FindFirstChildOfClass("Humanoid")
+            if humanoid and humanoid.Health > 0 and npc:FindFirstChild(aimPart) then
+                table.insert(targets, npc)
+            end
+        end
+    else
+        for _, player in pairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Team ~= LocalPlayer.Team then
+                local character = player.Character
+                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+                if humanoid and humanoid.Health > 0 and character:FindFirstChild(aimPart) and player ~= excludeTarget then
+                    table.insert(targets, character)
+                end
+            end
+        end
+    end
+
+    for _, entity in pairs(targets) do
+        local distance = (entity[aimPart].Position - LocalPlayer.Character[aimPart].Position).magnitude
+        if distance < shortestDistance then
+            shortestDistance = distance
+            closestEnemy = entity
+        end
+    end
+
+    return closestEnemy
+end
+
+
+local function aimAtHard(target)
+    if target and target:FindFirstChild(aimPart) then
+        local targetPosition = target[aimPart].Position
+        local cameraPosition = Camera.CFrame.Position
+        local aimDirection = (targetPosition - cameraPosition).unit
+        Camera.CFrame = CFrame.new(cameraPosition, cameraPosition + aimDirection)
+    end
+end
+
+local function isTargetVisible(target)
+    if target and target:FindFirstChild(aimPart) then
+        local origin = Camera.CFrame.Position
+        local destination = target[aimPart].Position
+        local raycastParams = RaycastParams.new()
+        raycastParams.FilterDescendantsInstances = {LocalPlayer.Character, target}
+        raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+        local ray = workspace:Raycast(origin, destination - origin, raycastParams)
+        return ray and ray.Instance:IsDescendantOf(target)
+    end
+    return false
+end
+
+local screenGui = Instance.new("ScreenGui", game.CoreGui)
+screenGui.Name = "AimbotGUI"
+screenGui.ResetOnSpawn = false
+
+local frame = Instance.new("Frame", screenGui)
+frame.Size = UDim2.new(0, 250, 0, 200)
+frame.Position = UDim2.new(0, 10, 0, 10)
+frame.BackgroundColor3 = Color3.new(0, 0, 0)
+frame.BackgroundTransparency = 0.5
+frame.Active = true
+frame.Draggable = true
+
+local toggleButton = Instance.new("TextButton", frame)
+toggleButton.Size = UDim2.new(1, -10, 0, 40)
+toggleButton.Position = UDim2.new(0, 5, 0, 5)
+toggleButton.Text = "Aimbot: OFF"
+toggleButton.BackgroundColor3 = Color3.new(1, 0, 0)
+toggleButton.TextColor3 = Color3.new(1, 1, 1)
+
+local switchTargetButton = Instance.new("TextButton", frame)
+switchTargetButton.Size = UDim2.new(1, -10, 0, 40)
+switchTargetButton.Position = UDim2.new(0, 5, 0, 50)
+switchTargetButton.Text = "Switch Target"
+switchTargetButton.BackgroundColor3 = Color3.new(0.5, 0.5, 0.5)
+switchTargetButton.TextColor3 = Color3.new(1, 1, 1)
+
+local aimPartButton = Instance.new("TextButton", frame)
+aimPartButton.Size = UDim2.new(1, -10, 0, 40)
+aimPartButton.Position = UDim2.new(0, 5, 0, 95)
+aimPartButton.Text = "Aim Part: Torso"
+aimPartButton.BackgroundColor3 = Color3.new(0.5, 0.5, 0.5)
+aimPartButton.TextColor3 = Color3.new(1, 1, 1)
+
+local targetModeButton = Instance.new("TextButton", frame)
+targetModeButton.Size = UDim2.new(1, -10, 0, 40)
+targetModeButton.Position = UDim2.new(0, 5, 0, 140)
+targetModeButton.Text = "Target: Players"
+targetModeButton.BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)
+targetModeButton.TextColor3 = Color3.new(1, 1, 1)
+
+local minimizeButton = Instance.new("TextButton", frame)
+minimizeButton.Size = UDim2.new(0, 20, 0, 20)
+minimizeButton.Position = UDim2.new(1, -25, 0, 0)
+minimizeButton.Text = "-"
+minimizeButton.BackgroundColor3 = Color3.new(0.7, 0.7, 0.7)
+minimizeButton.TextColor3 = Color3.new(0, 0, 0)
+-- Function to toggle UI visibility
+local minimized = false
+local function toggleMinimize()
+    minimized = not minimized
+    for _, child in pairs(frame:GetChildren()) do
+        if child:IsA("TextButton") and child ~= minimizeButton then
+            child.Visible = not minimized
+        end
+    end
+    frame.Size = minimized and UDim2.new(0, 250, 0, 20) or UDim2.new(0, 250, 0, 200)
+end
+
+
+local function toggleAimbot()
+    aiming = not aiming
+    toggleButton.Text = aiming and "Aimbot: ON" or "Aimbot: OFF"
+    toggleButton.BackgroundColor3 = aiming and Color3.new(0, 1, 0) or Color3.new(1, 0, 0)
+end
+
+
+local function switchTarget()
+    previousTarget = target
+    target = getClosestEnemy(previousTarget)
+end
+
+
+local function toggleAimPart()
+    aimPart = (aimPart == "HumanoidRootPart") and "Head" or "HumanoidRootPart"
+    aimPartButton.Text = "Aim Part: " .. (aimPart == "Head" and "Head" or "Torso")
+end
+
+
+local function toggleTargetMode()
+    targetNPCs = not targetNPCs
+    targetModeButton.Text = "Target: " .. (targetNPCs and "NPCs" or "Players")
+end
+
+toggleButton.MouseButton1Click:Connect(toggleAimbot)
+switchTargetButton.MouseButton1Click:Connect(switchTarget)
+aimPartButton.MouseButton1Click:Connect(toggleAimPart)
+targetModeButton.MouseButton1Click:Connect(toggleTargetMode)
+minimizeButton.MouseButton1Click:Connect(toggleMinimize)
+
+
+RunService.RenderStepped:Connect(function()
+    if aiming and target then
+        aimAtHard(target)
+        if isTargetVisible(target) then
+            LocalPlayer:GetMouse().MouseButton1Down:Fire()
+        end
+    else
+        target = getClosestEnemy()
+    end
+end)
